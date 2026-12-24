@@ -528,7 +528,12 @@ local function compute_chip_for_pane(pane: StatusPaneInfo?): (string, string, st
 		{ label = t("widget.card_seq"), text = "#" .. tostring(seq), tone = "muted" },
 	}
 	if match_src ~= "" then
-		table.insert(card, { label = t("widget.card_match"), text = match_src, tone = "muted" })
+		local match_label = if match_src == "hook"
+			then t("widget.match_hook")
+			elseif match_src == "title_cwd" then t("widget.match_title_cwd")
+			elseif match_src == "cwd_swarm" then t("widget.match_cwd_swarm")
+			else match_src
+		table.insert(card, { label = t("widget.card_match"), text = match_label, tone = "muted" })
 	end
 	return text, "sparkle", tone, tip, card
 end

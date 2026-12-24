@@ -146,6 +146,7 @@ type BoardBlockState = {
 	view_mode: string, -- "board" | "threads"
 	active_only: boolean,
 	chat_only: boolean,
+	members_collapsed: boolean,
 	member_filter: string?,
 	thread_filter_id: string?,
 	thread_filter_title: string?,
@@ -178,6 +179,29 @@ type BoardBlockState = {
 
 local function norm_slashes(p: string): string
 	return (string.gsub(p, "\\", "/"))
+end
+
+local function path_basename(p: string): string
+	local s = norm_slashes(p)
+	while #s > 1 and string.sub(s, -1) == "/" do
+		s = string.sub(s, 1, -2)
+	end
+	return string.match(s, "([^/]+)$") or s
+end
+
+local function activity_kind_label(kind: string): string
+	if kind == "tool_call" then
+		return t("board.act_tool_call")
+	elseif kind == "running" then
+		return t("board.act_running")
+	elseif kind == "thinking" then
+		return t("board.act_thinking")
+	elseif kind == "reply" then
+		return t("board.act_reply")
+	elseif kind == "tool" then
+		return t("board.act_tool")
+	end
+	return t("board.act_step")
 end
 
 local function safe_str(v: any, fallback: string): string
@@ -223,10 +247,16 @@ local function short_model_name(raw: string?): string
 	if s == "" then
 		return "-"
 	end
-	local tail = string.match(s, "([^/]+)$") or s
-	tail = string.gsub(tail, "^models/", "")
-	if #tail > 20 then
-		return string.sub(tail, 1, 19) .. "…"
+	local orig_tail = string.match(s, "([^/]+)$") or s
+	orig_tail = string.gsub(orig_tail, "^models/", "")
+	local tail = string.gsub(orig_tail, "%-agy$", "")
+	tail = string.gsub(tail, "^gemini%-%d+%.?%d*%-", "")
+	tail = string.gsub(tail, "^gemini%-", "")
+	if tail == "" then
+		tail = orig_tail
+	end
+	if #tail > 24 then
+		return string.sub(tail, 1, 23) .. "…"
 	end
 	return tail
 end
@@ -1169,18 +1199,38 @@ local function build_header(state: BoardBlockState): Node
 	local top_left: { Node } = {
 		ui.node("text", {
 			key = "title-text",
+			role = "sb-header-title",
 			spans = { ui.span(swarm_title, "strong") },
 			wrap = "none",
 		}),
 	}
-	if state.agy_pane ~= nil then
-		table.insert(top_left, ui.badge(t("board.pair_pane", { pane = state.agy_pane }), "muted"))
-	end
 	if counts then
 		table.insert(top_left, ui.badge(string.format("%d/%d/%d", working_n, waiting_n, killed_n), if working_n > 0 then "accent" else "muted"))
 	end
 
-	local controls: { Node } = {
+	local top_right: { Node } = {
+		ui.button(t("board.swarms"), {
+			size = "sm",
+			icon = "layers",
+			on = state.switcher_open,
+			variant = if state.switcher_open then "primary" else "quiet",
+			actions = { click = "toggle_switcher" },
+		}),
+		ui.button(t("board.refresh"), {
+			size = "sm",
+			icon = "refresh",
+			variant = "quiet",
+			busy = state.loading or state.in_flight,
+			actions = { click = "refresh" },
+		}),
+		ui.button(t("board.close"), {
+			size = "sm",
+			variant = "quiet",
+			actions = { click = "close_board" },
+		}),
+	}
+
+	local view_left: { Node } = {
 		ui.button(t("board.view_board"), {
 			size = "sm",
 			on = (state.view_mode == "board"),
@@ -1199,29 +1249,21 @@ local function build_header(state: BoardBlockState): Node
 			variant = if state.active_only then "primary" else "default",
 			actions = { click = "toggle_active" },
 		}),
-		ui.button(t("board.swarms"), {
-			size = "sm",
-			icon = "layers",
-			on = state.switcher_open,
-			actions = { click = "toggle_switcher" },
-		}),
-		ui.button(t("board.refresh"), {
-			size = "sm",
-			icon = "refresh",
-			busy = state.loading or state.in_flight,
-			actions = { click = "refresh" },
-		}),
-		ui.button(t("board.close"), {
-			size = "sm",
-			actions = { click = "close_board" },
-		}),
 	}
+
+	local controls_children: { Node } = {
+		ui.node("row", { key = "header-views", role = "sb-header-views", gap = "xs", align = "center" }, view_left),
+	}
+	if state.agy_pane ~= nil then
+		table.insert(controls_children, ui.badge(t("board.pair_pane", { pane = state.agy_pane }), "muted"))
+	end
 
 	return ui.node("col", { key = "header", role = "sb-header" }, {
 		ui.node("row", { key = "header-top", role = "sb-header-top", justify = "between", align = "center" }, {
-			ui.node("row", { key = "header-title-row", gap = "xs", align = "center" }, top_left),
+			ui.node("row", { key = "header-title-wrap", role = "sb-header-title-wrap", gap = "xs", align = "center" }, top_left),
+			ui.node("row", { key = "header-right", role = "sb-header-right", gap = "xs", align = "center" }, top_right),
 		}),
-		ui.node("row", { key = "header-controls", role = "sb-header-controls", align = "center" }, controls),
+		ui.node("row", { key = "header-controls", role = "sb-header-controls", justify = "between", align = "center" }, controls_children),
 	})
 end
 
@@ -1261,7 +1303,7 @@ local function build_banners(state: BoardBlockState): { Node }
 	if goal and (safe_str(goal.title, "") ~= "" or safe_str(goal.line, "") ~= "") then
 		local g_title = safe_str(goal.title, "")
 		local g_line = safe_str(goal.line, "")
-		table.insert(out, ui.node("col", { key = "goal-bar", role = "sb-goal-bar" }, {
+		local goal_kids: { Node } = {
 			ui.node("text", {
 				key = "goal-head",
 				spans = {
@@ -1269,10 +1311,11 @@ local function build_banners(state: BoardBlockState): { Node }
 					ui.span(if g_title ~= "" then g_title else g_line, "strong"),
 				},
 			}),
-			if g_title ~= "" and g_line ~= ""
-				then ui.node("text", { key = "goal-line", spans = { ui.span(g_line, "muted") } })
-				else ui.node("text", { key = "goal-line-empty", spans = { ui.span("", "dim") } }),
-		}))
+		}
+		if g_title ~= "" and g_line ~= "" then
+			table.insert(goal_kids, ui.node("text", { key = "goal-line", spans = { ui.span(g_line, "muted") } }))
+		end
+		table.insert(out, ui.node("col", { key = "goal-bar", role = "sb-goal-bar" }, goal_kids))
 	end
 
 	if state.switcher_open then
@@ -1280,8 +1323,8 @@ local function build_banners(state: BoardBlockState): { Node }
 			ui.node("row", { key = "sw-head", justify = "between", align = "center" }, {
 				ui.node("text", { key = "sw-title", spans = { ui.span(t("board.switcher_head"), "strong muted") } }),
 				if state.locked_swarm
-					then ui.button(t("board.resume_follow"), { size = "sm", actions = { click = "resume_follow" } })
-					else ui.button(t("board.close"), { size = "sm", actions = { click = "toggle_switcher" } }),
+					then ui.button(t("board.resume_follow"), { size = "sm", variant = "quiet", actions = { click = "resume_follow" } })
+					else ui.button(t("board.close"), { size = "sm", variant = "quiet", actions = { click = "toggle_switcher" } }),
 			}),
 		}
 		if #state.all_swarms == 0 then
@@ -1292,10 +1335,29 @@ local function build_banners(state: BoardBlockState): { Node }
 		else
 			for idx, s in state.all_swarms do
 				local is_cur = (s.id == state.swarm_id)
+				local is_live = safe_bool(s.is_live)
 				local label_title = if s.title ~= "" then s.title else string.sub(s.id, 1, 8)
 				local w_cnt = safe_num(s.working_members, 0)
 				local a_cnt = safe_num(s.active_members, 0)
 				local seq_n = safe_num(s.board_seq, 0)
+				local cwd_base = if safe_str(s.cwd, "") ~= "" then path_basename(safe_str(s.cwd, "")) else ""
+				local sub_text = if cwd_base ~= ""
+					then string.format("%s · %d/%d · #%d · %s", cwd_base, w_cnt, a_cnt, seq_n, string.sub(s.id, 1, 8))
+					else string.format("%d/%d · #%d · %s", w_cnt, a_cnt, seq_n, string.sub(s.id, 1, 8))
+
+				local name_row_kids: { Node } = {
+					ui.node("text", {
+						key = "sw-name-" .. tostring(idx),
+						role = "sb-switcher-title",
+						spans = { ui.span(label_title, if is_cur then "accent strong" else "strong") },
+						wrap = "none",
+					}),
+					ui.badge(
+						if is_live then t("board.switcher_live") else t("board.switcher_history"),
+						if is_live then "success" else "muted"
+					),
+				}
+
 				table.insert(items, ui.node("row", {
 					key = "sw-" .. tostring(idx),
 					role = "sb-switcher-item",
@@ -1303,26 +1365,22 @@ local function build_banners(state: BoardBlockState): { Node }
 					justify = "between",
 					align = "center",
 				}, {
-					ui.node("col", { key = "sw-meta-" .. tostring(idx) }, {
-						ui.node("text", {
-							key = "sw-name-" .. tostring(idx),
-							spans = {
-								ui.span(label_title, if is_cur then "accent strong" else "strong"),
-								if is_cur then ui.span("  [" .. t("board.switcher_current") .. "]", "accent") else ui.span("", ""),
-							},
-						}),
+					ui.node("col", { key = "sw-meta-" .. tostring(idx), role = "sb-switcher-meta" }, {
+						ui.node("row", { key = "sw-name-row-" .. tostring(idx), role = "sb-switcher-name-row", align = "center" }, name_row_kids),
 						ui.node("text", {
 							key = "sw-sub-" .. tostring(idx),
-							spans = {
-								ui.span(string.format("%d/%d · #%d  %s", w_cnt, a_cnt, seq_n, string.sub(s.id, 1, 8)), "mono dim"),
-							},
+							role = "sb-switcher-sub",
+							spans = { ui.span(sub_text, "mono dim") },
+							wrap = "none",
 						}),
 					}),
-					ui.button(if is_cur then t("board.switcher_current") else t("board.switch_swarm"), {
-						size = "sm",
-						variant = if is_cur then "primary" else "default",
-						disabled = is_cur,
-						actions = { click = "switch_swarm=" .. s.id },
+					ui.node("row", { key = "sw-act-" .. tostring(idx), role = "sb-switcher-act", align = "center" }, {
+						ui.button(if is_cur then t("board.switcher_current") else t("board.switch_swarm"), {
+							size = "sm",
+							variant = if is_cur then "primary" else "default",
+							disabled = is_cur,
+							actions = { click = "switch_swarm=" .. s.id },
+						}),
 					}),
 				}))
 			end
@@ -1350,18 +1408,22 @@ local function build_filter_bar(state: BoardBlockState): Node
 	}
 
 	if state.member_filter and state.member_filter ~= "" then
-		table.insert(pills, ui.button("@" .. state.member_filter .. " ×", {
-			size = "sm",
-			on = true,
-			variant = "primary",
-			actions = { click = "clear_filter" },
+		table.insert(pills, ui.node("row", { key = "filter-chip-wrap", role = "sb-filter-chip", align = "center" }, {
+			ui.button("@" .. state.member_filter .. " ×", {
+				size = "sm",
+				on = true,
+				variant = "primary",
+				actions = { click = "clear_filter" },
+			}),
 		}))
 	elseif state.thread_filter_id then
-		table.insert(pills, ui.button((state.thread_filter_title or state.thread_filter_id) .. " ×", {
-			size = "sm",
-			on = true,
-			variant = "primary",
-			actions = { click = "clear_filter" },
+		table.insert(pills, ui.node("row", { key = "filter-chip-wrap", role = "sb-filter-chip", align = "center" }, {
+			ui.button((state.thread_filter_title or state.thread_filter_id) .. " ×", {
+				size = "sm",
+				on = true,
+				variant = "primary",
+				actions = { click = "clear_filter" },
+			}),
 		}))
 	end
 
@@ -1375,8 +1437,8 @@ local function build_filter_bar(state: BoardBlockState): Node
 	}
 
 	return ui.node("row", { key = "filter-bar", role = "sb-filter-bar", justify = "between", align = "center" }, {
-		ui.node("row", { key = "filter-left", gap = "xs", align = "center" }, pills),
-		ui.node("row", { key = "filter-right", gap = "xs", align = "center" }, right_pills),
+		ui.node("row", { key = "filter-left", role = "sb-filter-left", align = "center" }, pills),
+		ui.node("row", { key = "filter-right", role = "sb-filter-right", align = "center" }, right_pills),
 	})
 end
 
@@ -1389,6 +1451,7 @@ local function build_activity_drawer(state: BoardBlockState, member: MemberItem)
 			}),
 			ui.button(t("board.btn_hide_activity"), {
 				size = "sm",
+				variant = "quiet",
 				actions = { click = "close_activity" },
 			}),
 		}),
@@ -1413,17 +1476,21 @@ local function build_activity_drawer(state: BoardBlockState, member: MemberItem)
 				then "accent"
 				elseif kind == "error" or st == "ERROR" then "error"
 				else "muted"
-			table.insert(rows, ui.node("row", { key = "act-r-" .. tostring(i), role = "sb-activity-row", align = "start" }, {
+			table.insert(rows, ui.node("col", { key = "act-r-" .. tostring(i), role = "sb-activity-row" }, {
 				ui.node("text", {
 					key = "act-idx-" .. tostring(i),
+					role = "sb-activity-time",
 					spans = {
 						ui.span(if tshort ~= "" then tshort else ("#" .. tostring(safe_num(item.step_index, i))), "mono dim"),
 					},
 					wrap = "none",
 				}),
-				ui.badge(kind, tone),
+				ui.node("row", { key = "act-k-" .. tostring(i), role = "sb-activity-kind", align = "center" }, {
+					ui.badge(activity_kind_label(kind), tone),
+				}),
 				ui.node("text", {
 					key = "act-sum-" .. tostring(i),
+					role = "sb-activity-sum",
 					spans = { ui.span(safe_str(item.summary, ""), "") },
 				}),
 			}))
@@ -1467,46 +1534,59 @@ local function build_members_section(state: BoardBlockState, snap: SwarmSnapshot
 		local read_seq = safe_num(m.last_read_seq, 0)
 		local model_short = short_model_name(m.model)
 
-		table.insert(cards, ui.node("col", {
-			key = "mem-" .. m.name,
-			role = "sb-member-card",
-			mark = mark,
-		}, {
-			ui.node("row", { key = "mem-top-" .. m.name, role = "sb-member-row", justify = "between", align = "center" }, {
-				ui.button("@" .. m.name, {
-					size = "sm",
-					on = is_selected,
-					variant = if is_selected then "primary" else "default",
-					actions = { click = "filter_member=" .. m.name },
+		if not state.members_collapsed then
+			table.insert(cards, ui.node("col", {
+				key = "mem-" .. m.name,
+				role = "sb-member-card",
+				mark = mark,
+			}, {
+				ui.node("row", { key = "mem-top-" .. m.name, role = "sb-member-top", justify = "between", align = "center" }, {
+					ui.node("row", { key = "mem-name-" .. m.name, role = "sb-member-name", align = "center" }, {
+						ui.button("@" .. m.name, {
+							size = "sm",
+							on = is_selected,
+							variant = if is_selected then "primary" else "quiet",
+							actions = { click = "filter_member=" .. m.name },
+						}),
+					}),
+					ui.node("row", { key = "mem-badge-" .. m.name, role = "sb-member-badge", align = "center" }, {
+						ui.badge(status_label(st), status_tone(st)),
+					}),
 				}),
-				ui.badge(status_label(st), status_tone(st)),
-			}),
-			ui.node("text", {
-				key = "mem-meta-" .. m.name,
-				spans = {
-					ui.span(role_label(safe_str(m.role, "worker")), "muted"),
-					ui.span(" · ", "dim"),
-					ui.span(model_short, "mono dim"),
-				},
-				wrap = "none",
-			}),
-			ui.node("row", { key = "mem-foot-" .. m.name, role = "sb-member-row", justify = "between", align = "center" }, {
 				ui.node("text", {
-					key = "mem-stat-" .. m.name,
+					key = "mem-meta-" .. m.name,
+					role = "sb-member-meta",
 					spans = {
-						ui.span(string.format("read %d/%d", read_seq, board_seq), "mono dim"),
-						if steps > 0 then ui.span(" · " .. t("board.steps_short", { count = steps }), "dim") else ui.span("", ""),
+						ui.span(role_label(safe_str(m.role, "worker")), "muted"),
+						ui.span(" · ", "dim"),
+						ui.span(model_short, "mono dim"),
 					},
 					wrap = "none",
 				}),
-				ui.button(if is_drawer then t("board.btn_hide_activity") else t("board.btn_activity"), {
-					size = "sm",
-					on = is_drawer,
-					disabled = (safe_str(m.conversation_id, "") == ""),
-					actions = { click = "toggle_activity=" .. m.name },
+				ui.node("row", { key = "mem-foot-" .. m.name, role = "sb-member-foot", justify = "between", align = "center" }, {
+					ui.node("row", { key = "mem-stat-" .. m.name, role = "sb-member-stat", align = "center" }, {
+						ui.node("text", {
+							key = "mem-stat-txt-" .. m.name,
+							role = "sb-member-stat-txt",
+							spans = {
+								ui.span(t("board.read_seq_short", { read = read_seq, total = board_seq }), "mono dim"),
+								if steps > 0 then ui.span(" · " .. t("board.steps_short", { count = steps }), "dim") else ui.span("", ""),
+							},
+							wrap = "none",
+						}),
+					}),
+					ui.node("row", { key = "mem-act-" .. m.name, role = "sb-member-act", align = "center" }, {
+						ui.button(if is_drawer then t("board.btn_hide_activity") else t("board.btn_activity"), {
+							size = "sm",
+							on = is_drawer,
+							variant = if is_drawer then "primary" else "quiet",
+							disabled = (safe_str(m.conversation_id, "") == ""),
+							actions = { click = "toggle_activity=" .. m.name },
+						}),
+					}),
 				}),
-			}),
-		}))
+			}))
+		end
 	end
 
 	local children: { Node } = {
@@ -1518,9 +1598,16 @@ local function build_members_section(state: BoardBlockState, snap: SwarmSnapshot
 					ui.span(string.format(" (%d/%d)", #visible_members, #all_members), "mono dim"),
 				},
 			}),
+			ui.button(if state.members_collapsed then t("board.btn_unfold_members") else t("board.btn_fold_members"), {
+				size = "sm",
+				variant = "quiet",
+				actions = { click = "toggle_members_fold" },
+			}),
 		}),
-		ui.node("row", { key = "members-grid", role = "sb-members-grid" }, cards),
 	}
+	if not state.members_collapsed then
+		table.insert(children, ui.node("col", { key = "members-grid", role = "sb-members-grid" }, cards))
+	end
 
 	if active_drawer_member then
 		table.insert(children, build_activity_drawer(state, active_drawer_member))
@@ -1538,29 +1625,73 @@ local function build_message_card(state: BoardBlockState, msg: MessageItem): Nod
 	local is_exp = (state.expanded_seqs[seq] == true)
 	local tshort = safe_str(msg.time_short, safe_str(msg.time, ""))
 	local full_text = safe_str(msg.text, "")
-	local preview_text = safe_str(msg.preview, truncate_text(string.gsub(full_text, "%s+", " "), 280))
+	local preview_limit = if kind == "brief" then 160 else 260
+	local raw_preview = safe_str(msg.preview, string.gsub(full_text, "%s+", " "))
+	local preview_text = truncate_text(raw_preview, preview_limit)
 	local can_expand = safe_bool(msg.truncated_preview) or (#full_text > #preview_text) or (string.find(full_text, "\n", 1, true) ~= nil)
+	local line_count = safe_num(msg.line_count, 0)
 
 	local mark: string? = nil
 	if is_sel then
 		mark = "selected"
 	elseif is_done then
 		mark = "done"
+	elseif kind == "brief" then
+		mark = "brief"
+	end
+
+	-- Pick recipient flow hint from mentions (~= sender).
+	local first_target: string? = nil
+	local extra_targets = 0
+	for _, raw_m in safe_table(msg.mentions) do
+		local mname = safe_str(raw_m, "")
+		if mname ~= "" and mname ~= agent then
+			if first_target == nil then
+				first_target = mname
+			else
+				extra_targets += 1
+			end
+		end
 	end
 
 	local head_left: { Node } = {
 		ui.node("text", {
 			key = "mseq-" .. tostring(seq),
-			spans = {
-				ui.span("#" .. tostring(seq), "mono dim"),
-				ui.span(" @" .. agent, "strong accent"),
-			},
+			role = "sb-msg-seq",
+			spans = { ui.span("#" .. tostring(seq), "mono dim") },
 			wrap = "none",
 		}),
-		ui.badge(if kind == "brief" then t("board.kind_brief") else t("board.kind_chat"), if kind == "brief" then "muted" else "info"),
+		ui.button("@" .. agent, {
+			size = "sm",
+			variant = if state.member_filter == agent then "primary" else "quiet",
+			on = (state.member_filter == agent),
+			actions = { click = "filter_member=" .. agent },
+		}),
 	}
+	if first_target ~= nil then
+		local flow_spans: { Span } = {
+			ui.span("→ ", "dim"),
+			ui.span("@" .. first_target, "accent"),
+		}
+		if extra_targets > 0 then
+			table.insert(flow_spans, ui.span(string.format(" +%d", extra_targets), "mono dim"))
+		end
+		table.insert(head_left, ui.node("text", {
+			key = "mflow-" .. tostring(seq),
+			spans = flow_spans,
+			wrap = "none",
+		}))
+	end
+	table.insert(head_left, ui.badge(if kind == "brief" then t("board.kind_brief") else t("board.kind_chat"), if kind == "brief" then "muted" else "info"))
 	if is_done then
 		table.insert(head_left, ui.badge(t("board.done_tag"), "success"))
+	end
+	if can_expand and line_count >= 4 then
+		table.insert(head_left, ui.node("text", {
+			key = "mlines-" .. tostring(seq),
+			spans = { ui.span(t("board.lines_short", { count = line_count }), "mono dim") },
+			wrap = "none",
+		}))
 	end
 	if tshort ~= "" then
 		table.insert(head_left, ui.node("text", {
@@ -1572,7 +1703,7 @@ local function build_message_card(state: BoardBlockState, msg: MessageItem): Nod
 
 	local body_node: Node
 	if is_exp then
-		body_node = ui.node("col", { key = "mbody-exp-" .. tostring(seq), role = "sb-msg-body" }, {
+		body_node = ui.node("col", { key = "mbody-exp-" .. tostring(seq), role = "sb-msg-body-exp" }, {
 			ui.md(full_text, { run = false, cwd = if state.cwd ~= "" then state.cwd else nil }),
 		})
 	else
@@ -1583,20 +1714,24 @@ local function build_message_card(state: BoardBlockState, msg: MessageItem): Nod
 		})
 	end
 
+	local right_acts: { Node } = {}
+	if can_expand or is_exp then
+		table.insert(right_acts, ui.button(if is_exp then t("board.btn_collapse") else t("board.btn_expand"), {
+			size = "sm",
+			variant = "quiet",
+			actions = { click = "toggle_msg=" .. tostring(seq) },
+		}))
+	end
+	table.insert(right_acts, ui.button(t("board.btn_copy"), {
+		size = "sm",
+		variant = "quiet",
+		actions = { click = "copy_msg=" .. tostring(seq) },
+	}))
+
 	local kids: { Node } = {
 		ui.node("row", { key = "mhead-" .. tostring(seq), role = "sb-msg-head", justify = "between", align = "center" }, {
-			ui.node("row", { key = "mhead-l-" .. tostring(seq), gap = "xs", align = "center" }, head_left),
-			ui.node("row", { key = "mhead-r-" .. tostring(seq), role = "sb-msg-actions" }, {
-				ui.button(if is_exp then t("board.btn_collapse") else t("board.btn_expand"), {
-					size = "sm",
-					disabled = not can_expand and not is_exp,
-					actions = { click = "toggle_msg=" .. tostring(seq) },
-				}),
-				ui.button(t("board.btn_copy"), {
-					size = "sm",
-					actions = { click = "copy_msg=" .. tostring(seq) },
-				}),
-			}),
+			ui.node("row", { key = "mhead-l-" .. tostring(seq), role = "sb-msg-head-left", align = "center" }, head_left),
+			ui.node("row", { key = "mhead-r-" .. tostring(seq), role = "sb-msg-actions" }, right_acts),
 		}),
 		body_node,
 	}
@@ -1614,6 +1749,7 @@ local function build_message_card(state: BoardBlockState, msg: MessageItem): Nod
 				table.insert(chips, ui.button(label, {
 					size = "sm",
 					icon = "file",
+					variant = "quiet",
 					actions = { click = string.format("open_file=%d:%d", seq, fidx) },
 				}))
 			end
@@ -1647,6 +1783,17 @@ local function build_board_content(state: BoardBlockState, snap: SwarmSnapshot):
 		table.insert(feed_head_spans, ui.span("  " .. t("board.more_messages_note", { shown = shown_all, total = total_msgs }), "dim"))
 	end
 
+	local feed_head_children: { Node } = {
+		ui.node("text", { key = "feed-head", spans = feed_head_spans }),
+	}
+	if next(state.expanded_seqs) ~= nil then
+		table.insert(feed_head_children, ui.button(t("board.btn_collapse_all"), {
+			size = "sm",
+			variant = "quiet",
+			actions = { click = "collapse_all_msgs" },
+		}))
+	end
+
 	local msg_nodes: { Node } = {}
 	if #msgs == 0 then
 		table.insert(msg_nodes, ui.node("empty", {
@@ -1661,7 +1808,7 @@ local function build_board_content(state: BoardBlockState, snap: SwarmSnapshot):
 	end
 
 	table.insert(out, ui.node("col", { key = "feed-section", role = "sb-section" }, {
-		ui.node("text", { key = "feed-head", spans = feed_head_spans }),
+		ui.node("row", { key = "feed-head-row", justify = "between", align = "center" }, feed_head_children),
 		ui.node("col", { key = "msg-list", role = "sb-msg-list" }, msg_nodes),
 	}))
 
@@ -1671,6 +1818,7 @@ end
 local function build_threads_content(state: BoardBlockState, snap: SwarmSnapshot): { Node }
 	local members = get_members(snap)
 	local messages = get_messages(snap)
+	local board_seq = if snap.swarm then safe_num(snap.swarm.board_seq, 0) else 0
 	local plan = snap.plan
 	local threads = if plan and type(plan.threads) == "table" then plan.threads else {}
 
@@ -1683,33 +1831,48 @@ local function build_threads_content(state: BoardBlockState, snap: SwarmSnapshot
 			local mset = get_thread_member_set(plan, th, members)
 
 			local m_count = 0
-			local status_dots: { Node } = {}
-			local task_nodes: { Node } = {}
-
+			local task_rows: { Node } = {}
+			local ordered_names: { string } = {}
 			for mname, _ in mset do
+				table.insert(ordered_names, mname)
+			end
+			table.sort(ordered_names)
+
+			for _, mname in ordered_names do
 				m_count += 1
 				local mem = find_member_by_name(snap, mname)
 				local mst = if mem then safe_str(mem.status, "waiting") else "waiting"
-				table.insert(status_dots, ui.badge("@" .. mname .. " · " .. status_label(mst), status_tone(mst)))
 				local desc = if plan and type(plan.tasks) == "table" then safe_str(plan.tasks[mname], "") else ""
-				if desc ~= "" then
-					table.insert(task_nodes, ui.node("col", { key = "tht-" .. th_id .. "-" .. mname, role = "sb-thread-task" }, {
-						ui.node("text", {
-							key = "tht-txt-" .. th_id .. "-" .. mname,
-							spans = {
-								ui.span("@" .. mname .. ": ", "strong accent"),
-								ui.span(desc, ""),
-							},
-						}),
-					}))
+				if desc == "" then
+					local read_seq = if mem then safe_num(mem.last_read_seq, 0) else 0
+					local steps = if mem then safe_num(mem.step_count, 0) else 0
+					desc = t("board.read_seq_short", { read = read_seq, total = board_seq })
+					if steps > 0 then
+						desc = desc .. " · " .. t("board.steps_short", { count = steps })
+					end
 				end
+				table.insert(task_rows, ui.node("col", { key = "tht-" .. th_id .. "-" .. mname, role = "sb-thread-task-row" }, {
+					ui.node("row", { key = "tht-who-" .. th_id .. "-" .. mname, role = "sb-thread-task-who", align = "center" }, {
+						ui.node("text", {
+							key = "tht-m-" .. th_id .. "-" .. mname,
+							spans = { ui.span("@" .. mname, "strong accent") },
+							wrap = "none",
+						}),
+						ui.badge(status_label(mst), status_tone(mst)),
+					}),
+					ui.node("text", {
+						key = "tht-desc-" .. th_id .. "-" .. mname,
+						role = "sb-thread-task-desc",
+						spans = { ui.span(desc, "") },
+					}),
+				}))
 			end
 
-			if #task_nodes == 0 then
+			if #task_rows == 0 then
 				for tidx, raw_t in safe_table(th.tasks) do
 					local tstr = safe_str(raw_t, "")
 					if tstr ~= "" then
-						table.insert(task_nodes, ui.node("col", { key = "tht-raw-" .. th_id .. "-" .. tostring(tidx), role = "sb-thread-task" }, {
+						table.insert(task_rows, ui.node("col", { key = "tht-raw-" .. th_id .. "-" .. tostring(tidx), role = "sb-thread-task" }, {
 							ui.node("text", { key = "tht-rtxt-" .. th_id .. "-" .. tostring(tidx), spans = { ui.span(tstr, "") } }),
 						}))
 					end
@@ -1723,32 +1886,35 @@ local function build_threads_content(state: BoardBlockState, snap: SwarmSnapshot
 				end
 			end
 
-			table.insert(out, ui.node("col", { key = "th-" .. th_id, role = "sb-thread-card" }, {
-				ui.node("row", { key = "th-head-" .. th_id, justify = "between", align = "center" }, {
-					ui.node("text", {
-						key = "th-title-" .. th_id,
-						spans = { ui.span(th_title, "strong") },
+			local card_kids: { Node } = {
+				ui.node("row", { key = "th-head-" .. th_id, role = "sb-thread-head", justify = "between", align = "center" }, {
+					ui.node("row", { key = "th-hl-" .. th_id, role = "sb-thread-head-left", align = "center" }, {
+						ui.node("text", {
+							key = "th-title-" .. th_id,
+							role = "sb-thread-title",
+							spans = { ui.span(th_title, "strong") },
+							wrap = "none",
+						}),
+						ui.badge(t("board.thread_members", { count = m_count }), "muted"),
+						ui.badge(t("board.thread_msgs", { count = msg_count }), "info"),
 					}),
-					ui.button(t("board.view_board"), {
-						size = "sm",
-						variant = "primary",
-						actions = { click = "open_thread=" .. th_id },
+					ui.node("row", { key = "th-hr-" .. th_id, role = "sb-thread-head-right", align = "center" }, {
+						ui.button(t("board.btn_filter_thread"), {
+							size = "sm",
+							variant = "quiet",
+							actions = { click = "open_thread=" .. th_id },
+						}),
 					}),
 				}),
-				if th_goal ~= ""
-					then ui.node("text", { key = "th-goal-" .. th_id, spans = { ui.span(th_goal, "muted") } })
-					else ui.node("text", { key = "th-goal-empty-" .. th_id, spans = { ui.span("", "dim") } }),
-				ui.node("row", { key = "th-meta-" .. th_id, role = "sb-thread-meta", align = "center" }, {
-					ui.badge(t("board.thread_members", { count = m_count }), "muted"),
-					ui.badge(t("board.thread_msgs", { count = msg_count }), "info"),
-				}),
-				if #status_dots > 0
-					then ui.node("row", { key = "th-dots-" .. th_id, role = "sb-thread-meta", align = "center" }, status_dots)
-					else ui.node("text", { key = "th-dots-empty-" .. th_id, spans = { ui.span("", "dim") } }),
-				if #task_nodes > 0
-					then ui.node("col", { key = "th-tasks-" .. th_id, gap = "xs" }, task_nodes)
-					else ui.node("text", { key = "th-tasks-empty-" .. th_id, spans = { ui.span("", "dim") } }),
-			}))
+			}
+			if th_goal ~= "" then
+				table.insert(card_kids, ui.node("text", { key = "th-goal-" .. th_id, spans = { ui.span(th_goal, "muted") } }))
+			end
+			if #task_rows > 0 then
+				table.insert(card_kids, ui.node("col", { key = "th-tasks-" .. th_id, role = "sb-thread-tasks" }, task_rows))
+			end
+
+			table.insert(out, ui.node("col", { key = "th-" .. th_id, role = "sb-thread-card" }, card_kids))
 		end
 		return out
 	end
@@ -1771,44 +1937,57 @@ local function build_threads_content(state: BoardBlockState, snap: SwarmSnapshot
 			end
 		end
 		local st = safe_str(mem.status, "waiting")
-		table.insert(out, ui.node("col", { key = "thg-" .. mem.name, role = "sb-thread-card" }, {
-			ui.node("row", { key = "thg-head-" .. mem.name, justify = "between", align = "center" }, {
-				ui.node("row", { key = "thg-l-" .. mem.name, gap = "xs", align = "center" }, {
-					ui.node("text", { key = "thg-n-" .. mem.name, spans = { ui.span("@" .. mem.name, "strong accent") } }),
+		local fkids: { Node } = {
+			ui.node("row", { key = "thg-head-" .. mem.name, role = "sb-thread-head", justify = "between", align = "center" }, {
+				ui.node("row", { key = "thg-l-" .. mem.name, role = "sb-thread-head-left", align = "center" }, {
+					ui.node("text", { key = "thg-n-" .. mem.name, spans = { ui.span("@" .. mem.name, "strong accent") }, wrap = "none" }),
 					ui.badge(status_label(st), status_tone(st)),
 					ui.badge(t("board.fallback_group_msgs", { count = count }), "muted"),
 				}),
-				ui.button(t("board.view_board"), {
-					size = "sm",
-					actions = { click = "open_member=" .. mem.name },
+				ui.node("row", { key = "thg-r-" .. mem.name, role = "sb-thread-head-right", align = "center" }, {
+					ui.button(t("board.btn_filter_thread"), {
+						size = "sm",
+						variant = "quiet",
+						actions = { click = "open_member=" .. mem.name },
+					}),
 				}),
 			}),
-			if latest ~= ""
-				then ui.node("text", { key = "thg-last-" .. mem.name, spans = { ui.span(truncate_text(latest, 140), "muted") } })
-				else ui.node("text", { key = "thg-last-empty-" .. mem.name, spans = { ui.span("", "dim") } }),
-		}))
+			ui.node("text", {
+				key = "thg-last-" .. mem.name,
+				spans = { ui.span(if latest ~= "" then truncate_text(latest, 140) else t("board.no_posts_yet"), "muted") },
+			}),
+		}
+		table.insert(out, ui.node("col", { key = "thg-" .. mem.name, role = "sb-thread-card" }, fkids))
 	end
 	return out
 end
 
-local function build_dock(): Node
+local function build_dock(state: BoardBlockState): Node
+	local spans: { Span }
+	if state.view_mode == "threads" then
+		spans = {
+			ui.span("1/2", "key"), ui.span(" " .. t("board.hint_view") .. " · ", "muted"),
+			ui.span("a", "key"), ui.span(" " .. t("board.hint_active") .. " · ", "muted"),
+			ui.span("r", "key"), ui.span(" " .. t("board.hint_refresh") .. " · ", "muted"),
+			ui.span("g", "key"), ui.span(" " .. t("board.hint_focus") .. " · ", "muted"),
+			ui.span("Esc", "key"), ui.span(" " .. t("board.hint_esc") .. " · ", "muted"),
+			ui.span("q", "key"), ui.span(" " .. t("board.hint_close"), "muted"),
+		}
+	else
+		spans = {
+			ui.span("j/k", "key"), ui.span(" " .. t("board.hint_nav") .. " · ", "muted"),
+			ui.span("Enter", "key"), ui.span(" " .. t("board.hint_expand") .. " · ", "muted"),
+			ui.span("c", "key"), ui.span(" " .. t("board.hint_chat") .. " · ", "muted"),
+			ui.span("d", "key"), ui.span(" " .. t("board.hint_activity") .. " · ", "muted"),
+			ui.span("1/2", "key"), ui.span(" " .. t("board.hint_view") .. " · ", "muted"),
+			ui.span("Esc/q", "key"), ui.span(" " .. t("board.hint_close"), "muted"),
+		}
+	end
 	return ui.node("row", { key = "dock", role = "sb-dock", justify = "between" }, {
 		ui.node("text", {
 			key = "dock-hints",
-			spans = {
-				ui.span("j/k", "key"), ui.span(" " .. t("board.hint_nav") .. " ", "muted"),
-				ui.span("Enter", "key"), ui.span(" " .. t("board.hint_expand") .. " ", "muted"),
-				ui.span("1/2", "key"), ui.span(" " .. t("board.hint_view") .. " ", "muted"),
-				ui.span("a", "key"), ui.span(" " .. t("board.hint_active") .. " ", "muted"),
-				ui.span("c", "key"), ui.span(" " .. t("board.hint_chat") .. " ", "muted"),
-				ui.span("d", "key"), ui.span(" " .. t("board.hint_activity") .. " ", "muted"),
-				ui.span("f", "key"), ui.span(" " .. t("board.hint_follow") .. " ", "muted"),
-				ui.span("y", "key"), ui.span(" " .. t("board.hint_copy") .. " ", "muted"),
-				ui.span("r", "key"), ui.span(" " .. t("board.hint_refresh") .. " ", "muted"),
-				ui.span("g", "key"), ui.span(" " .. t("board.hint_focus") .. " ", "muted"),
-				ui.span("Esc", "key"), ui.span(" " .. t("board.hint_esc") .. " ", "muted"),
-				ui.span("q", "key"), ui.span(" " .. t("board.hint_close"), "muted"),
-			},
+			role = "sb-dock-hints",
+			spans = spans,
 			wrap = "none",
 		}),
 	})
@@ -1943,6 +2122,9 @@ tern.block.define("board", {
 		local saved_follow = if type(saved) == "table" and type(saved.auto_follow) == "boolean"
 			then saved.auto_follow
 			else true
+		local saved_members_collapsed = if type(saved) == "table" and type(saved.members_collapsed) == "boolean"
+			then saved.members_collapsed
+			else false
 
 		local state: BoardBlockState = {
 			cx = cx,
@@ -1952,6 +2134,7 @@ tern.block.define("board", {
 			view_mode = saved_view,
 			active_only = saved_active,
 			chat_only = saved_chat,
+			members_collapsed = saved_members_collapsed,
 			member_filter = nil,
 			thread_filter_id = nil,
 			thread_filter_title = nil,
@@ -2016,6 +2199,7 @@ tern.block.define("board", {
 			active_only = state.active_only,
 			chat_only = state.chat_only,
 			auto_follow = state.auto_follow,
+			members_collapsed = state.members_collapsed,
 		}
 	end,
 
@@ -2077,7 +2261,7 @@ tern.block.define("board", {
 
 		return {
 			main = ui.node("col", { key = "root", role = "sb-root", grow = 1 }, root_children),
-			dock = build_dock(),
+			dock = build_dock(state),
 		}
 	end,
 
@@ -2116,6 +2300,10 @@ tern.block.define("board", {
 			state.view_mode = val
 		elseif act == "toggle_active" then
 			state.active_only = not state.active_only
+		elseif act == "toggle_members_fold" then
+			state.members_collapsed = not state.members_collapsed
+		elseif act == "collapse_all_msgs" then
+			state.expanded_seqs = {}
 		elseif act == "toggle_switcher" then
 			state.switcher_open = not state.switcher_open
 		elseif act == "refresh" then

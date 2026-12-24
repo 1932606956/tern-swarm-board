@@ -1,0 +1,6 @@
+# Headless smoke test for tern-swarm-board
+# Verifies command opens a right split without stealing focus, surface mounts, and stable text renders.
+plugins run plugin.swarm-board.open_beside
+expect-node "[data-surface='plugin.swarm-board.board']"
+focus right
+plugins expect "Swarm"

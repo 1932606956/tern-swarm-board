@@ -1,0 +1,263 @@
+/* AGY Swarm Board — aligned with Tern's native Geist Glass surface tokens */
+
+.sf-main[data-surface='plugin.swarm-board.board'] {
+	overflow: hidden !important;
+	padding: 0;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-root'] {
+	flex: 1 1 0;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+	gap: 0;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-header'] {
+	flex: none;
+	padding: 8px 10px 6px;
+	border-bottom: 1px solid var(--l1);
+	background: var(--bg-2);
+	gap: 6px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-header-top'],
+[data-surface='plugin.swarm-board.board'] [data-role='sb-header-controls'] {
+	flex-wrap: wrap;
+	min-width: 0;
+	gap: 6px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-banner'] {
+	flex: none;
+	padding: 6px 10px;
+	border-bottom: 1px solid var(--l1);
+	background: color-mix(in srgb, var(--warn) 10%, var(--bg-2));
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-lock-bar'] {
+	flex: none;
+	padding: 4px 10px;
+	border-bottom: 1px solid var(--l1);
+	background: color-mix(in srgb, var(--accent) 8%, var(--bg-2));
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-goal-bar'] {
+	flex: none;
+	padding: 6px 10px;
+	border-bottom: 1px solid var(--l1);
+	background: var(--bg-1);
+	gap: 2px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-switcher'] {
+	flex: none;
+	max-height: 180px;
+	overflow-y: auto;
+	padding: 6px 10px;
+	border-bottom: 1px solid var(--l1);
+	background: var(--bg-3);
+	gap: 4px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-switcher-item'] {
+	padding: 4px 6px;
+	border-radius: 6px;
+	border: 1px solid var(--l1);
+	background: var(--bg-1);
+	gap: 4px;
+	flex-wrap: wrap;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-switcher-item'][data-mark='current'] {
+	border-color: var(--accent);
+	background: var(--accent-tint);
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-filter-bar'] {
+	flex: none;
+	padding: 6px 10px;
+	border-bottom: 1px solid var(--l1);
+	background: var(--bg-1);
+	flex-wrap: wrap;
+	gap: 5px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-body'] {
+	flex: 1 1 0;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-scroll'] {
+	flex: 1 1 0;
+	min-width: 0;
+	min-height: 0;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-scroll'] > .sf-scroll-view {
+	flex: 1 1 0;
+	min-width: 0;
+	padding: 8px 10px 14px;
+	gap: 8px;
+	overscroll-behavior: contain;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-section'] {
+	flex-shrink: 0;
+	min-width: 0;
+	gap: 6px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-members-grid'] {
+	flex-shrink: 0;
+	flex-wrap: wrap;
+	min-width: 0;
+	gap: 6px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-member-card'] {
+	flex: 1 1 170px;
+	min-width: 150px;
+	max-width: 100%;
+	padding: 6px 8px;
+	border-radius: 7px;
+	border: 1px solid var(--l1);
+	background: var(--bg-2);
+	gap: 4px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-member-card'][data-mark='selected'] {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 1px var(--accent-tint);
+	background: var(--accent-tint);
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-member-card'][data-mark='working'] {
+	border-color: color-mix(in srgb, var(--accent) 55%, var(--l1));
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-member-card'][data-mark='killed'] {
+	opacity: 0.68;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-member-row'] {
+	flex-wrap: wrap;
+	min-width: 0;
+	gap: 4px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-activity-drawer'] {
+	flex-shrink: 0;
+	padding: 7px 9px;
+	border-radius: 7px;
+	border: 1px solid var(--l1);
+	background: var(--bg-3);
+	gap: 4px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-activity-row'] {
+	min-width: 0;
+	gap: 6px;
+	padding: 2px 0;
+	border-bottom: 1px dashed var(--l1);
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-msg-list'] {
+	flex-shrink: 0;
+	min-width: 0;
+	gap: 6px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-msg-card'] {
+	flex-shrink: 0;
+	min-width: 0;
+	padding: 7px 9px;
+	border-radius: 8px;
+	border: 1px solid var(--l1);
+	background: var(--bg-2);
+	gap: 5px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-msg-card'][data-mark='selected'] {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 1px var(--accent-tint);
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-msg-card'][data-mark='done'] {
+	border-left: 2.5px solid var(--ok);
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-msg-head'] {
+	flex-wrap: wrap;
+	min-width: 0;
+	gap: 5px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-msg-body'] {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-file-chips'],
+[data-surface='plugin.swarm-board.board'] [data-role='sb-msg-actions'] {
+	flex-wrap: wrap;
+	min-width: 0;
+	gap: 4px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-thread-card'] {
+	flex-shrink: 0;
+	min-width: 0;
+	padding: 8px 10px;
+	border-radius: 8px;
+	border: 1px solid var(--l1);
+	background: var(--bg-2);
+	gap: 5px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-thread-meta'] {
+	flex-wrap: wrap;
+	min-width: 0;
+	gap: 5px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-thread-task'] {
+	padding: 4px 6px;
+	border-radius: 5px;
+	background: var(--bg-1);
+	border: 1px solid var(--l1);
+	gap: 2px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-dock'] {
+	flex: none;
+	padding: 4px 10px;
+	border-top: 1px solid var(--l1);
+	background: var(--bg-2);
+	overflow: hidden;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-scroll'] > .sf-scroll-bar {
+	width: 7px;
+	top: 4px;
+	bottom: 4px;
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-scroll'] > .sf-scroll-bar > .sf-scroll-thumb {
+	right: 1px;
+	width: 3px;
+	border-radius: 999px;
+	background: var(--fill-4);
+}
+
+[data-surface='plugin.swarm-board.board'] [data-role='sb-scroll'].can > .sf-scroll-bar:hover .sf-scroll-thumb,
+[data-surface='plugin.swarm-board.board'] [data-role='sb-scroll'].can > .sf-scroll-bar.held .sf-scroll-thumb {
+	width: 4px;
+	background: var(--t4);
+}

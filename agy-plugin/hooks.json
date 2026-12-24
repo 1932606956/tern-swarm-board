@@ -1,0 +1,30 @@
+{
+  "tern-swarm-board-hook": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./scripts/swarm-board-hook.mjs SessionStart",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./scripts/swarm-board-hook.mjs PreInvocation",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^swarm$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/swarm-board-hook.mjs PreToolUse",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "tern-swarm-board-hook",
+  "displayName": "Tern Swarm Board Hook",
+  "version": "0.1.0",
+  "description": "Optional lightweight AGY hook that records exact pane-to-conversation bindings for tern-swarm-board."
+}

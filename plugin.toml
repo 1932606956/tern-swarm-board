@@ -1,0 +1,14 @@
+schema = 1
+id = "swarm-board"
+name = "AGY Swarm Board"
+version = "0.1.0"
+description = "Read-only live swarm observability panel for AGY chats in Tern."
+icon = "sparkle"
+host = "host.luau"
+window = "window.luau"
+styles = ["swarm-board.css"]
+
+[[blocks]]
+id = "board"
+title = "AGY Swarm Board"
+icon = "sparkle"
